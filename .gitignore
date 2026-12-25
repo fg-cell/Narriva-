@@ -1,0 +1,12 @@
+node_modules
+.wrangler
+.dev.vars
+
+# local env files — never commit real keys (keep the example files)
+.env
+.env.*
+!.env.example
+
+# scratch / local-only folders
+artifacts/next/
+uploads/

@@ -1,0 +1,16 @@
+{
+  // Narriva Plus payment bridge — deploy from the project root:
+  //   npx wrangler deploy --config wrangler.paystack.jsonc
+  //   npx wrangler secret put PAYSTACK_SECRET_KEY --config wrangler.paystack.jsonc
+  // Then put the printed https://narriva-paystack.<subdomain>.workers.dev URL into mobile/.env as
+  //   EXPO_PUBLIC_PAYSTACK_FUNCTIONS_URL
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "narriva-paystack",
+  "main": "worker/paystack-worker.mjs",
+  "compatibility_date": "2026-01-01",
+  "vars": {
+    "CURRENCY": "USD",
+    "PLAN_MONTHLY_KOBO": "499",
+    "PLAN_YEARLY_KOBO": "3999"
+  }
+}

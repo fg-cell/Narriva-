@@ -1,0 +1,28 @@
+# Used by EAS CLI when uploading without Git (EAS_NO_VCS=1). Mirrors .gitignore plus store/screenshots.
+node_modules/
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+store/
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+.metro-health-check*
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+.DS_Store
+*.pem
+*.tsbuildinfo
+/ios
+/android
+
+# local env files (keep the example)
+.env
+.env.*
+!.env.example
