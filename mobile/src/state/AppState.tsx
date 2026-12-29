@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { checkEntitlement, demoPlansAllowed } from '../utils/paystack';
 import { Book, BOOKS, MOODS, MoodKey, bookById } from '../data/stories';
 import { FREE_ONLINE_BOOKS, OnlineMeta, bookFromMeta, findBook, onlineBookKey, rehydrateOnline } from '../data/online';
 
@@ -64,9 +65,17 @@ export type PlusState = {
   provider?: 'paystack' | 'demo';
   /** Paystack transaction reference, kept on this device as a simple receipt. */
   reference?: string;
+  /** Entitlement signed by the payment worker; re-checked with the worker on every launch. */
+  token?: string;
+  /** When the paid period ends (ms since epoch), as signed by the worker. */
+  expiresAt?: number;
+  /** The free trial can be used once per install, even after cancelling. */
+  trialUsed?: boolean;
 };
 
 export const TRIAL_DAYS = 7;
+
+export type SubscribeMeta = { provider?: 'paystack' | 'demo'; reference?: string; token?: string; expiresAt?: number };
 
 export type Persisted = {
   settings: Settings;
@@ -166,17 +175,28 @@ function sanitizePersisted(raw: unknown): Persisted {
       : null;
 
   const p = asObj(src.plus);
-  let plus: PlusState = { status: 'free' };
+  const trialUsed = p.trialUsed === true || p.status === 'trial' || p.status === 'plus';
+  let plus: PlusState = { status: 'free', ...(trialUsed ? { trialUsed: true } : {}) };
   if (p.status === 'plus') {
-    plus = {
-      status: 'plus',
-      plan: p.plan === 'yearly' ? 'yearly' : 'monthly',
-      since: isNum(p.since) ? p.since : Date.now(),
-      provider: p.provider === 'paystack' ? 'paystack' : 'demo',
-      reference: typeof p.reference === 'string' ? p.reference : undefined,
-    };
-  } else if (p.status === 'trial' && isNum(p.trialStart)) {
-    plus = { status: 'trial', trialStart: p.trialStart };
+    const provider = p.provider === 'paystack' ? 'paystack' : 'demo';
+    const token = typeof p.token === 'string' && p.token ? p.token : undefined;
+    const expiresAt = isNum(p.expiresAt) ? p.expiresAt : 0;
+    // A paid plan needs a worker-signed token; a demo plan is only honoured in development builds.
+    const valid = provider === 'paystack' ? Boolean(token) && expiresAt > Date.now() : demoPlansAllowed;
+    if (valid) {
+      plus = {
+        status: 'plus',
+        plan: p.plan === 'yearly' ? 'yearly' : 'monthly',
+        since: isNum(p.since) ? p.since : Date.now(),
+        provider,
+        reference: typeof p.reference === 'string' ? p.reference : undefined,
+        token,
+        expiresAt: provider === 'paystack' ? expiresAt : undefined,
+        trialUsed: true,
+      };
+    }
+  } else if (p.status === 'trial' && isNum(p.trialStart) && p.trialStart <= Date.now()) {
+    plus = { status: 'trial', trialStart: p.trialStart, trialUsed: true };
   }
 
   // Online shelf: half-written entries are dropped instead of crashing the library or reader later.
@@ -280,7 +300,7 @@ type AppContextValue = {
   plusLabel: string;
   trialDaysLeft: number;
   startTrial: () => void;
-  subscribe: (plan: 'monthly' | 'yearly', meta?: { provider?: 'paystack' | 'demo'; reference?: string }) => void;
+  subscribe: (plan: 'monthly' | 'yearly', meta?: SubscribeMeta) => void;
   cancelPlus: () => void;
   // Online library
   online: Record<string, OnlineMeta>;
@@ -421,16 +441,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setState((s) => ({ ...s, profile: { ...p, joinedAt: s.profile?.joinedAt ?? Date.now() } }));
   }, []);
 
-  /* ---------------- plus (simulated locally) ---------------- */
+  /* ---------------- plus ---------------- */
   const startTrial = useCallback(() => {
-    setState((s) => (s.plus.status === 'free' ? { ...s, plus: { status: 'trial', trialStart: Date.now() } } : s));
+    setState((s) => (s.plus.status === 'free' && !s.plus.trialUsed ? { ...s, plus: { status: 'trial', trialStart: Date.now(), trialUsed: true } } : s));
   }, []);
-  const subscribe = useCallback((plan: 'monthly' | 'yearly', meta?: { provider?: 'paystack' | 'demo'; reference?: string }) => {
-    setState((s) => ({ ...s, plus: { status: 'plus', plan, since: Date.now(), provider: meta?.provider ?? 'demo', reference: meta?.reference } }));
+  const subscribe = useCallback((plan: 'monthly' | 'yearly', meta?: SubscribeMeta) => {
+    setState((s) => {
+      if (meta?.provider === 'paystack') {
+        // Paid plans only switch on with a worker-signed entitlement.
+        if (!meta.token || !(meta.expiresAt && meta.expiresAt > Date.now())) return s;
+        return { ...s, plus: { status: 'plus', plan, since: Date.now(), provider: 'paystack', reference: meta.reference, token: meta.token, expiresAt: meta.expiresAt, trialUsed: true } };
+      }
+      if (!demoPlansAllowed) return s;
+      return { ...s, plus: { status: 'plus', plan, since: Date.now(), provider: 'demo', trialUsed: true } };
+    });
   }, []);
   const cancelPlus = useCallback(() => {
-    setState((s) => ({ ...s, plus: { status: 'free' } }));
+    setState((s) => ({ ...s, plus: { status: 'free', trialUsed: true } }));
   }, []);
+
+  // Re-check a paid plan with the payment worker on launch. A definite "no" (refund, dispute,
+  // expiry, tampered or copied token) switches back to Free; being offline keeps the plan
+  // until its signed expiry date.
+  const checkedToken = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ready) return;
+    const { plus } = state;
+    if (plus.status !== 'plus' || plus.provider !== 'paystack' || !plus.token) return;
+    if (checkedToken.current === plus.token) return;
+    checkedToken.current = plus.token;
+    const token = plus.token;
+    checkEntitlement(token).then((r) => {
+      setState((s) => {
+        if (s.plus.token !== token) return s;
+        if (r.status === 'inactive') return { ...s, plus: { status: 'free', trialUsed: true } };
+        if (r.status === 'active') return { ...s, plus: { ...s.plus, plan: r.plan, expiresAt: r.expiresAt } };
+        return s;
+      });
+    });
+  }, [ready, state]);
 
   /* ---------------- online library ---------------- */
   const rememberOnline = useCallback((meta: OnlineMeta) => {
@@ -470,8 +519,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const trialLeft = trialDaysLeft(state.plus);
-  const isPlus = state.plus.status === 'plus' || trialLeft > 0;
-  const plusLabel = state.plus.status === 'plus' ? `Plus · ${state.plus.plan === 'yearly' ? 'Yearly' : 'Monthly'}` : trialLeft > 0 ? `Plus trial · ${trialLeft} ${trialLeft === 1 ? 'day' : 'days'} left` : 'Free plan';
+  const paidActive =
+    state.plus.status === 'plus' &&
+    (state.plus.provider === 'paystack' ? Boolean(state.plus.token) && (state.plus.expiresAt ?? 0) > Date.now() : demoPlansAllowed);
+  const isPlus = paidActive || trialLeft > 0;
+  const plusLabel = paidActive ? `Plus · ${state.plus.plan === 'yearly' ? 'Yearly' : 'Monthly'}` : trialLeft > 0 ? `Plus trial · ${trialLeft} ${trialLeft === 1 ? 'day' : 'days'} left` : 'Free plan';
   const openOnlineCount = Object.keys(state.online).length;
   const freeOnlineLeft = Math.max(0, FREE_ONLINE_BOOKS - openOnlineCount);
   const canOpenOnline = useCallback(

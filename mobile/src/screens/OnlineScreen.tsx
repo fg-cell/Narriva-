@@ -20,7 +20,7 @@ import { useApp } from '../state/AppState';
 import { colors, fonts } from '../theme';
 import { Glass, GradientButton, IconButton, PressableScale, Reveal } from '../components/ui';
 import { select, tap } from '../utils/feedback';
-import { paystackConfigured } from '../utils/paystack';
+import { paymentsMode } from '../utils/paystack';
 
 /* ====================================================================== */
 /*  Online library — search Project Gutenberg classics and read them here   */
@@ -436,7 +436,7 @@ export default function OnlineScreen({
                       <Text style={styles.limitTitle}>You’ve opened your 3 free online books</Text>
                     </View>
                     <Text style={styles.limitText}>
-                      The free plan includes 3 different classics from the online library. Narriva Plus opens the whole Gutenberg shelf — and every wallpaper style.{paystackConfigured ? '' : ' (This demo build doesn’t take payment.)'}
+                      The free plan includes 3 different classics from the online library. Narriva Plus opens the whole Gutenberg shelf — and every wallpaper style.{paymentsMode === 'demo' ? ' (This demo build doesn’t take payment.)' : ''}
                     </Text>
                     <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
                       <GradientButton label="See Narriva Plus" size="sm" icon={<Crown size={13} color="#24122B" strokeWidth={2.4} />} onPress={onGoPlus} />
