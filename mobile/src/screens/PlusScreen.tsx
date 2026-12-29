@@ -6,10 +6,13 @@ import { Check, ChevronLeft, CreditCard, Crown, Globe, Info, Lock, Palette, Shie
 import { FREE_ONLINE_BOOKS } from '../data/online';
 import { TRIAL_DAYS, useApp } from '../state/AppState';
 import {
+  EMAIL_RE,
   PlanKey,
+  VerifiedPayment,
   clearPendingCheckout,
   loadPendingCheckout,
   openPaystackCheckout,
+  paymentsMode,
   paystackConfigured,
   savePendingCheckout,
   startPaystackCheckout,
@@ -25,8 +28,10 @@ import { select, success } from '../utils/feedback';
 /*  · Paystack configured (EXPO_PUBLIC_PAYSTACK_FUNCTIONS_URL set):        */
 /*    Subscribe opens Paystack's hosted checkout and verifies through the  */
 /*    worker. The app never sees the Paystack secret key or card details.  */
-/*  · Not configured: clearly-labelled demo mode — plans switch on locally */
-/*    on this device and nothing is charged.                               */
+/*  · Not configured, development build: clearly-labelled demo mode —      */
+/*    plans switch on locally on this device and nothing is charged.       */
+/*  · Not configured, release build: payments are unavailable and Plus     */
+/*    cannot be switched on (fails closed).                                */
 /* ====================================================================== */
 
 const PLANS: { key: PlanKey; label: string; price: string; per: string; note?: string }[] = [
@@ -54,14 +59,15 @@ export default function PlusScreen({ onClose, onOpenOnline }: { onClose: () => v
   const [pendingRef, setPendingRef] = useState<string | null>(null);
 
   const isTrial = trialDaysLeft > 0;
-  const isPaid = plus.status === 'plus';
+  const isPaid = plus.status === 'plus' && isPlus;
   const paidWithPaystack = isPaid && plus.provider === 'paystack';
 
   const finishSuccess = useCallback(
-    async (p: PlanKey, reference: string) => {
+    async (paid: VerifiedPayment, reference: string) => {
+      const p = paid.plan;
       select();
       success();
-      subscribe(p, { provider: 'paystack', reference });
+      subscribe(p, { provider: 'paystack', reference, token: paid.token, expiresAt: paid.expiresAt });
       await clearPendingCheckout();
       setPendingRef(reference);
       setCheckoutUrl(null);
@@ -78,7 +84,7 @@ export default function PlusScreen({ onClose, onOpenOnline }: { onClose: () => v
       setError(null);
       const r = await verifyPaystackPayment(reference);
       if (r.ok) {
-        await finishSuccess(r.plan, reference);
+        await finishSuccess(r, reference);
       } else {
         setShell('idle');
         setError(r.pending ? 'Paystack says the payment is still processing. Finish it in the browser, then tap Verify again in a moment.' : r.error);
@@ -103,7 +109,7 @@ export default function PlusScreen({ onClose, onOpenOnline }: { onClose: () => v
       setShell('verifying');
       const r = await verifyPaystackPayment(reference);
       if (!alive) return;
-      if (r.ok) await finishSuccess(r.plan, reference);
+      if (r.ok) await finishSuccess(r, reference);
       else {
         setShell('idle');
         if (webRef) setError(r.error);
@@ -127,8 +133,11 @@ export default function PlusScreen({ onClose, onOpenOnline }: { onClose: () => v
     select();
     setError(null);
     setNotice(null);
-    const clean = email.trim();
-    const mail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) ? clean : 'reader@narriva.app';
+    const mail = email.trim();
+    if (!EMAIL_RE.test(mail)) {
+      setError('Enter a valid email address so Paystack can send your receipt.');
+      return;
+    }
     setShell('starting');
     const r = await startPaystackCheckout(plan, mail);
     if (!r.ok) {
@@ -209,6 +218,14 @@ export default function PlusScreen({ onClose, onOpenOnline }: { onClose: () => v
               <Text style={styles.demoText}>
                 Subscribing opens Paystack&apos;s secure hosted checkout in your browser. Narriva never sees or stores your card details — the payment is confirmed by our payment worker before Plus switches on.
               </Text>
+            </View>
+          </View>
+        ) : paymentsMode === 'off' ? (
+          <View style={styles.demoBox}>
+            <Info size={15} color={colors.gold} strokeWidth={2.3} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.demoTitle}>Narriva Plus is not available yet</Text>
+              <Text style={styles.demoText}>Payments are not switched on in this version of the app. Everything in the free plan keeps working as usual.</Text>
             </View>
           </View>
         ) : (
@@ -363,9 +380,9 @@ export default function PlusScreen({ onClose, onOpenOnline }: { onClose: () => v
                 </View>
               )}
             </>
-          ) : (
+          ) : paymentsMode === 'off' ? null : (
             <>
-              {plus.status === 'free' ? (
+              {plus.status === 'free' && !plus.trialUsed ? (
                 <View style={{ marginTop: 16 }}>
                   <GradientButton label={`Start ${TRIAL_DAYS}-day free trial`} icon={<Sparkles size={16} color="#24122B" strokeWidth={2.5} />} glowColor="#FFC97A" onPress={doTrial} />
                   <Text style={styles.smallNote}>Simulated trial: it simply switches Plus on for {TRIAL_DAYS} days on this device. No card, no charge — and you can end it early from this screen.</Text>
@@ -424,8 +441,10 @@ export default function PlusScreen({ onClose, onOpenOnline }: { onClose: () => v
 
         <Text style={styles.foot}>
           {paystackConfigured
-            ? 'Payments are processed by Paystack. Narriva stores only your plan and the Paystack reference on this device; accounts and cross-device sync are not part of this build.'
-            : 'Narriva Plus in this build is a preview of the plan design. Production billing, receipts and account sync are not part of this demo.'}
+            ? 'Payments are processed by Paystack. Your plan is confirmed by our payment worker and re-checked when the app starts; it is tied to this install, and accounts and cross-device sync are not part of this build.'
+            : paymentsMode === 'off'
+              ? 'Narriva Plus will open here once payments are available.'
+              : 'Narriva Plus in this build is a preview of the plan design. Production billing, receipts and account sync are not part of this demo.'}
         </Text>
       </ScrollView>
     </View>
