@@ -1,9 +1,14 @@
 {
   // Narriva Plus payment bridge — deploy from the project root:
+  //   npx wrangler kv namespace create NARRIVA_PAYMENTS   (paste the printed id below)
   //   npx wrangler deploy --config wrangler.paystack.jsonc
   //   npx wrangler secret put PAYSTACK_SECRET_KEY --config wrangler.paystack.jsonc
-  // Then put the printed https://narriva-paystack.<subdomain>.workers.dev URL into mobile/.env as
-  //   EXPO_PUBLIC_PAYSTACK_FUNCTIONS_URL
+  //   npx wrangler secret put ENTITLEMENT_SECRET  --config wrangler.paystack.jsonc   (long random string)
+  // Then:
+  //   · put the printed https://narriva-paystack.<subdomain>.workers.dev URL into mobile/.env as
+  //     EXPO_PUBLIC_PAYSTACK_FUNCTIONS_URL
+  //   · set the Paystack webhook URL to https://narriva-paystack.<subdomain>.workers.dev/webhook
+  // The worker refuses payment requests (503) until the secrets and KV namespace are in place.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "narriva-paystack",
   "main": "worker/paystack-worker.mjs",
@@ -11,6 +16,18 @@
   "vars": {
     "CURRENCY": "USD",
     "PLAN_MONTHLY_KOBO": "499",
-    "PLAN_YEARLY_KOBO": "3999"
-  }
+    "PLAN_YEARLY_KOBO": "3999",
+    // Comma-separated web origins allowed to call the worker from a browser. Empty = none.
+    "ALLOWED_ORIGIN": "",
+    // Comma-separated https URL prefixes Paystack may send buyers back to. Empty = Paystack default.
+    "ALLOWED_CALLBACK_URLS": ""
+  },
+  // Checkout records, entitlements and refund/dispute revocations.
+  "kv_namespaces": [
+    { "binding": "NARRIVA_PAYMENTS", "id": "REPLACE_WITH_KV_NAMESPACE_ID" }
+  ],
+  // Per-IP limit on /initialize, /verify and /entitlement (needs Wrangler 4.36+).
+  "ratelimits": [
+    { "name": "RATE_LIMITER", "namespace_id": "4201", "simple": { "limit": 20, "period": 60 } }
+  ]
 }
