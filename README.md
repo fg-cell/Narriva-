@@ -55,6 +55,14 @@ Scan the QR code with Expo Go on a phone on the same network, or press `w` for t
 npm run typecheck
 ```
 
+Run the payment worker tests from the repository root (no keys or network needed — Paystack is mocked):
+
+```bash
+node --test worker/paystack-worker.test.mjs
+```
+
+GitHub Actions runs the worker tests, the app type-check, and the web export on every push to `main` and every pull request (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
+
 The full setup, narration notes, wallpaper behaviour, and release checklist are in the [mobile README](mobile/README.md).
 
 ## Project status and known limits
